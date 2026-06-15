@@ -12,6 +12,14 @@ accuracy (MAE/RMSE) versus CPU inference latency (p50/p95) and model size?
 All numbers in this repository come from real local execution on CPU. Nothing is
 estimated or assumed.
 
+## Qualitative results
+
+![Prediction grid](results/figures/prediction_grid_fp32.png)
+
+Input image, ground-truth density, and model prediction for test images spanning
+sparse to dense crowds. Predicted counts track ground truth, with a systematic
+underestimation that grows on the densest scenes, analyzed below.
+
 ## Dataset
 
 ShanghaiTech Part B (400 train, 316 test images, mostly 768x1024). Part B was
@@ -33,6 +41,8 @@ each annotated head contributes a Gaussian that integrates to exactly 1 over its
 in-frame footprint, so the map mass equals the head count regardless of border
 proximity. This convention was verified count-invariant under 100/75/50%
 resolution scaling, which protects the resolution experiment from target drift.
+
+![Density construction](results/figures/density_construction.png)
 
 Training ran for four epochs at learning rate 1e-6 (Adam, batch size 1, MSE loss
 on density maps scaled by 1000), fine-tuning from the pretrained frontend. The
@@ -63,6 +73,18 @@ per-image predictions stored to CSV for reproducibility.
 
 Model size: FP32 ONNX 55.6 MB, INT8 ONNX 14.0 MB (3.97x reduction).
 
+![Accuracy vs latency Pareto](results/benchmarks/pareto.png)
+
+The Pareto frontier runs entirely through the INT8 configurations: no FP32 point
+is optimal, since each is dominated by an INT8 point that is at least as accurate
+and faster.
+
+![Accuracy across resolution](results/figures/resolution_curves.png)
+
+MAE dips at 75% resolution before degrading sharply at 50%, while RMSE rises
+throughout. The divergence at 75% (MAE down, RMSE up) indicates errors becoming
+more dispersed: some images improve while the worst misses on dense crowds grow.
+
 ### Findings
 
 Quantization is nearly free. INT8 tracks FP32 within roughly 0.3 MAE at every
@@ -73,20 +95,12 @@ underestimates, quantization noise happens to nudge some predictions closer to
 truth.
 
 Resolution accuracy is non-monotonic. Both precisions show best MAE at 75%, not
-100%. RMSE, however, rises monotonically with downscaling. The divergence at 75%
-(MAE down, RMSE up) indicates errors becoming more dispersed: some images improve
-while the worst misses on dense crowds grow. At 50%, too much spatial information
-is lost and both metrics degrade sharply.
+100%, but RMSE rises monotonically with downscaling, so 75% is a genuine speed
+sweet spot while 50% trades accuracy steeply for latency.
 
-No FP32 configuration is Pareto-optimal. Every FP32 point is dominated by an INT8
-point that is at least as accurate and faster. The Pareto frontier runs entirely
-through the INT8 configurations.
-
-The recommended operating point is INT8 at 75% resolution: the lowest MAE in the
-study (33.94) at 429 ms p50, a 6.5x speedup over the FP32 full-resolution baseline
-with marginally better accuracy.
-
-![Pareto tradeoff](results/benchmarks/pareto.png)
+No FP32 configuration is Pareto-optimal. The recommended operating point is INT8
+at 75% resolution: the lowest MAE in the study (33.94) at 429 ms p50, a 6.5x
+speedup over the FP32 full-resolution baseline with marginally better accuracy.
 
 ## Reproducing
 
@@ -96,8 +110,8 @@ python -m venv .venv
 pip install -r requirements.txt
 python scripts/check_env.py
 
-# place ShanghaiTech Part B under the path configured in the scripts, then:
-python scripts/train.py                           # ~5.5 h CPU, produces csrnet_fp32.pth
+# place ShanghaiTech Part B at the path configured in configs/paths.py, then:
+python scripts/train.py                          # ~5.5 h CPU, produces csrnet_fp32.pth
 python scripts/evaluate.py                        # FP32 baseline MAE/RMSE
 python scripts/export_onnx.py                     # ONNX export + parity check
 python scripts/quantize.py                        # INT8 static quantization
@@ -105,11 +119,20 @@ python scripts/evaluate_onnx.py --precision fp32  # ONNX parity on test set
 python scripts/evaluate_onnx.py --precision int8  # INT8 accuracy
 python scripts/benchmark.py                       # latency sweep p50/p95
 python scripts/evaluate_sweep.py                  # accuracy across resolutions
-python scripts/plot_pareto.py                     # final Pareto figure
+python scripts/plot_pareto.py                     # Pareto figure
+
+# figures
+python scripts/fig_prediction_grid.py
+python scripts/fig_density_construction.py
+python scripts/fig_pred_vs_true.py
+python scripts/fig_error_hist.py
+python scripts/fig_resolution_curves.py
+python scripts/fig_latency_bars.py
 ```
 
-Per-image predictions are written to `results/predictions/`; benchmark tables and
-the Pareto figure to `results/benchmarks/`.
+Per-image predictions are written to `results/predictions/`; benchmark tables to
+`results/benchmarks/`; figures to `results/figures/`. Paths are centralized in
+`configs/paths.py`; only `DATASET_ROOT` needs editing on a new machine.
 
 ## Limitations
 
